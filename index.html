@@ -16,13 +16,13 @@
     -->
     <link rel="manifest" href="/manifest.json" />
     <!--
-      The isuZu wordmark's face (Bodoni Moda, see src/assets/css/fonts.css), so
-      the hero's large wordmark doesn't wait for the CSS and page to load first.
-      Keep the path in sync with the url() there, so both name the same file.
+      The isuZu wordmark's face (Bodoni Moda), so the hero's large wordmark
+      doesn't wait for the CSS and page to load first. The build writes the file
+      (scripts/homeFonts.mts) and its CSS names the same one.
     -->
     <link
       rel="preload"
-      href="/node_modules/@fontsource-variable/bodoni-moda/files/bodoni-moda-latin-opsz-normal.woff2"
+      href="/src/assets/fonts/bodoni-normal.woff2"
       as="font"
       type="font/woff2"
       crossorigin

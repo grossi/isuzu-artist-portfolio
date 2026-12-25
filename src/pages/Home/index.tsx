@@ -64,6 +64,14 @@ export default function Home() {
   const { classes } = useStyles();
   const { lang, t } = useLanguage();
 
+  // The rules of the "Rest" family (see theme.ts), for characters the build
+  // didn't see, as on a page the browser translated. They are large and seldom
+  // needed, so they wait until the page's own fonts are there. A browser without
+  // document.fonts loads them right away.
+  React.useEffect(() => {
+    Promise.resolve(document.fonts?.ready).then(() => import("assets/fonts/zen-rest.css")).catch(() => {});
+  }, []);
+
   const socialLinks = [
     { label: "X", href: "https://x.com/y_isuZu", Icon: SiX },
     { label: "pixiv", href: "https://www.pixiv.net/member.php?id=124098", Icon: SiPixiv },
