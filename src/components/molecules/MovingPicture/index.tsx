@@ -8,13 +8,15 @@ import { makeStyles } from "tss-react/mui";
 // `active` and on screen.
 //
 // A scene folder holds scene.json, still.webp (the picture at rest),
-// base.webp (what never moves) and the sheets of pieces (atlas*.webp). Each
-// part is drawn in order from its place on a sheet; a moving part is
-// displaced pixel by pixel in the fragment shader:
+// base.webp (what never moves) and the sheets of pieces (atlas*.webp). The
+// parts are drawn in order, each from its place on a sheet, all with a single
+// draw call; a moving part is displaced pixel by pixel in the fragment shader:
 //   sway  rooted at its bottom (grass), the tips move most
 //   hang  hanging from its top (grapes, leaves)
 //   bow   held at both ends, sways in the middle
 //   float moves whole on its own small loop and fades in and out (light)
+// tools/moving-picture/cells.mjs relies on how far each kind can move a part:
+// a change to that in the shader goes there too.
 
 type Part = {
   type: "static" | "mover";
@@ -29,6 +31,10 @@ type Part = {
   amp?: number;
   period?: number;
   phase?: number;
+  // Where the part can show as it moves: rectangles of the picture (x, y, w,
+  // h after each other) that don't overlap. Only these are drawn. A scene
+  // without them draws the part's whole box.
+  cells?: number[];
 };
 
 type Scene = {
@@ -46,57 +52,95 @@ type Scene = {
 
 const KIND = { sway: 1, hang: 2, bow: 3, float: 4 } as const;
 
+// Every corner carries its part's settings: aRect is the part's box, aSrc its
+// place on its sheet, the sheet's texture unit and the part's kind, aMotion its
+// amp, period and phase.
 const VERTEX = `
-attribute vec2 aCorner;
-uniform vec4 uRect;
-uniform float uMargin;
+attribute vec2 aP;
+attribute vec4 aRect;
+attribute vec4 aSrc;
+attribute vec3 aMotion;
 uniform vec2 uScene;
 varying vec2 vP;
+varying vec4 vRect;
+varying vec4 vSrc;
+varying vec3 vMotion;
 void main() {
-  vec2 p = uRect.xy - uMargin + aCorner * (uRect.zw + 2.0 * uMargin);
-  vP = p;
-  vec2 clip = p / uScene * 2.0 - 1.0;
+  vP = aP;
+  vRect = aRect;
+  vSrc = aSrc;
+  vMotion = aMotion;
+  vec2 clip = aP / uScene * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
 }`;
 
-const FRAGMENT = `
+// (A shader can only pick a texture by a constant, hence a line for each.)
+const fragmentFor = (textures: number) => `
 precision highp float;
-uniform sampler2D uTex;
-uniform vec4 uRect;
-uniform vec2 uSrc;
-uniform vec2 uSheet;
-uniform int uKind;
-uniform float uAmp, uPeriod, uPhase, uTime;
+uniform sampler2D uTex[${textures}];
+uniform vec2 uSize[${textures}];
+uniform float uTime;
 varying vec2 vP;
+varying vec4 vRect;
+varying vec4 vSrc;
+varying vec3 vMotion;
 const float TAU = 6.2831853;
 void main() {
   vec2 p = vP;
   vec2 s = p;
   float alpha = 1.0;
-  float w = TAU * uTime / uPeriod + uPhase;
-  float gust = 0.8 + 0.2 * sin(TAU * uTime / 12.0 + uPhase);
-  if (uKind == 1) {
-    float k = pow(clamp((uRect.y + uRect.w - p.y) / uRect.w, 0.0, 1.0), 1.6);
-    float dx = uAmp * gust * k * (sin(w - p.x * 0.006) + 0.35 * sin(2.0 * w + p.x * 0.013 + 1.3));
+  int kind = int(vSrc.w + 0.5);
+  float amp = vMotion.x, period = vMotion.y, phase = vMotion.z;
+  float w = TAU * uTime / period + phase;
+  float gust = 0.8 + 0.2 * sin(TAU * uTime / 12.0 + phase);
+  if (kind == 1) {
+    float k = pow(clamp((vRect.y + vRect.w - p.y) / vRect.w, 0.0, 1.0), 1.6);
+    float dx = amp * gust * k * (sin(w - p.x * 0.006) + 0.35 * sin(2.0 * w + p.x * 0.013 + 1.3));
     s = p - vec2(dx, abs(dx) * 0.12);
-  } else if (uKind == 2 || uKind == 3) {
-    float r = clamp((p.y - uRect.y) / uRect.w, 0.0, 1.0);
-    float k = uKind == 2 ? pow(r, 1.3) : sin(3.14159 * r);
-    float dx = uAmp * gust * k * (sin(w + p.x * 0.004) + 0.25 * sin(3.0 * w + p.x * 0.01));
+  } else if (kind == 2 || kind == 3) {
+    float r = clamp((p.y - vRect.y) / vRect.w, 0.0, 1.0);
+    float k = kind == 2 ? pow(r, 1.3) : sin(3.14159 * r);
+    float dx = amp * gust * k * (sin(w + p.x * 0.004) + 0.25 * sin(3.0 * w + p.x * 0.01));
     s = p - vec2(dx, 0.0);
-  } else if (uKind == 4) {
-    vec2 c = uRect.xy + uRect.zw * 0.5;
-    float t0 = TAU * uTime / uPeriod;
-    vec2 d = uAmp * vec2(
-      sin(t0 + uPhase + c.y * 0.004) * 0.7 + sin(2.0 * t0 + uPhase * 1.7) * 0.3,
-      cos(t0 + uPhase * 1.3 + c.x * 0.004) * 0.7 + cos(3.0 * t0 + uPhase * 2.3) * 0.3);
+  } else if (kind == 4) {
+    vec2 c = vRect.xy + vRect.zw * 0.5;
+    float t0 = TAU * uTime / period;
+    vec2 d = amp * vec2(
+      sin(t0 + phase + c.y * 0.004) * 0.7 + sin(2.0 * t0 + phase * 1.7) * 0.3,
+      cos(t0 + phase * 1.3 + c.x * 0.004) * 0.7 + cos(3.0 * t0 + phase * 2.3) * 0.3);
     s = p - d;
-    alpha = 0.2 + 0.8 * (0.5 + 0.5 * sin(2.0 * t0 + uPhase * 3.1));
+    alpha = 0.2 + 0.8 * (0.5 + 0.5 * sin(2.0 * t0 + phase * 3.1));
   }
-  vec2 local = s - uRect.xy;
-  if (local.x < 0.0 || local.y < 0.0 || local.x > uRect.z || local.y > uRect.w) discard;
-  gl_FragColor = texture2D(uTex, (uSrc + local) / uSheet) * alpha;
+  vec2 local = s - vRect.xy;
+  if (local.x < 0.0 || local.y < 0.0 || local.x > vRect.z || local.y > vRect.w) discard;
+  vec2 at = vSrc.xy + local;
+  ${Array.from({ length: textures }, (_, i) => `if (vSrc.z < ${i}.5) gl_FragColor = texture2D(uTex[${i}], at / uSize[${i}]) * alpha;`).join("\n  else ")}
 }`;
+
+// What each corner carries (see VERTEX), in numbers.
+const ATTRIBUTES = [["aP", 2], ["aRect", 4], ["aSrc", 4], ["aMotion", 3]] as const;
+const PER_CORNER = 13;
+// A rectangle's two triangles.
+const CORNERS = [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]];
+
+// Every rectangle to draw, in order: the base, then each part's.
+const cornersOf = (scene: Scene) => {
+  const { width, height } = scene;
+  const base: Part = { type: "static", x: 0, y: 0, w: width, h: height, sheet: -1, sx: 0, sy: 0 };
+  const data: number[] = [];
+  for (const part of [base, ...scene.parts]) {
+    const { x, y, w, h, sx, sy, sheet, amp = 0, period = 1, phase = 0 } = part;
+    const kind = part.type === "mover" && part.kind ? KIND[part.kind] : 0;
+    const margin = kind ? Math.ceil(amp * 1.6 + 4) : 0;
+    const cells = part.cells ?? [x - margin, y - margin, w + 2 * margin, h + 2 * margin];
+    for (let i = 0; i < cells.length; i += 4) {
+      for (const [right, bottom] of CORNERS) {
+        data.push(cells[i] + right * cells[i + 2], cells[i + 1] + bottom * cells[i + 3], x, y, w, h, sx, sy, sheet + 1, kind, amp, period, phase);
+      }
+    }
+  }
+  return new Float32Array(data);
+};
 
 const useStyles = makeStyles()({
   root: {
@@ -128,7 +172,16 @@ const loadImage = (src: string) =>
     img.src = src;
   });
 
-type Renderer = { draw: (time: number) => void; dispose: () => void };
+// How far past the slide's edges the picture is still drawn, in canvas pixels
+// (the browser blends neighbouring ones when it scales the canvas).
+const EDGE = 8;
+
+type Renderer = {
+  // Draws only what shows of the picture's box from now on.
+  crop: (box: DOMRect, shown: DOMRect) => void;
+  draw: (time: number) => void;
+  dispose: () => void;
+};
 
 // The canvas's WebGL, or null without one. Not a software-only WebGL
 // (failIfMajorPerformanceCaveat): drawing the whole picture every frame on
@@ -171,77 +224,68 @@ function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLIma
     return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
   };
   const vertex = compile(gl.VERTEX_SHADER, VERTEX);
-  const fragment = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+  const sizes = [scene, ...scene.atlases];
+  const fragment = compile(gl.FRAGMENT_SHADER, fragmentFor(sizes.length));
   if (!vertex || !fragment || !program || !buffer) return fail();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return fail();
   gl.useProgram(program);
-  const u = (name: string) => gl.getUniformLocation(program, name);
-  const U = {
-    rect: u("uRect"),
-    margin: u("uMargin"),
-    scene: u("uScene"),
-    src: u("uSrc"),
-    sheet: u("uSheet"),
-    kind: u("uKind"),
-    amp: u("uAmp"),
-    period: u("uPeriod"),
-    phase: u("uPhase"),
-    time: u("uTime"),
-  };
+  const corners = cornersOf(scene);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-  const corner = gl.getAttribLocation(program, "aCorner");
-  gl.enableVertexAttribArray(corner);
-  gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+  gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+  let offset = 0;
+  for (const [name, size] of ATTRIBUTES) {
+    const attribute = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(attribute);
+    gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, PER_CORNER * 4, offset * 4);
+    offset += size;
+  }
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  const texture = (img: HTMLImageElement) => {
+  // Each picture keeps a texture unit of its own.
+  [base, ...sheets].forEach((img, unit) => {
     const tex = gl.createTexture();
     if (tex) textures.push(tex);
+    gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return tex;
-  };
-  const baseTex = texture(base);
-  const sheetTex = sheets.map(texture);
+  });
   // The browser may give a smaller drawing buffer than asked for; the
   // picture is scaled to whatever it is.
-  gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-  gl.uniform2f(U.scene, scene.width, scene.height);
-
-  const drawPart = (tex: WebGLTexture | null, part: Pick<Part, "x" | "y" | "w" | "h" | "sx" | "sy">, sheetW: number, sheetH: number, kind: number, amp: number, period: number, phase: number) => {
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform4f(U.rect, part.x, part.y, part.w, part.h);
-    gl.uniform2f(U.src, part.sx, part.sy);
-    gl.uniform2f(U.sheet, sheetW, sheetH);
-    gl.uniform1f(U.margin, kind ? Math.ceil(amp * 1.6 + 4) : 0);
-    gl.uniform1i(U.kind, kind);
-    gl.uniform1f(U.amp, amp);
-    gl.uniform1f(U.period, period);
-    gl.uniform1f(U.phase, phase);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  };
+  const { drawingBufferWidth: bufferW, drawingBufferHeight: bufferH } = gl;
+  gl.viewport(0, 0, bufferW, bufferH);
+  gl.uniform1iv(gl.getUniformLocation(program, "uTex"), sizes.map((_, unit) => unit));
+  gl.uniform2fv(gl.getUniformLocation(program, "uSize"), sizes.flatMap((size) => [size.width, size.height]));
+  gl.uniform2f(gl.getUniformLocation(program, "uScene"), scene.width, scene.height);
+  const uTime = gl.getUniformLocation(program, "uTime");
 
   // Every piece must have reached the GPU (an out-of-memory phone may refuse).
   if (gl.getError() !== gl.NO_ERROR) return fail();
 
   return {
+    crop: (box, shown) => {
+      const x = bufferW / box.width, y = bufferH / box.height;
+      const left = Math.max(0, Math.floor((shown.left - box.left) * x) - EDGE);
+      const right = Math.min(bufferW, Math.ceil((shown.right - box.left) * x) + EDGE);
+      // (WebGL counts from the bottom.)
+      const bottom = Math.max(0, Math.floor((box.bottom - shown.bottom) * y) - EDGE);
+      const top = Math.min(bufferH, Math.ceil((box.bottom - shown.top) * y) + EDGE);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(left, bottom, Math.max(0, right - left), Math.max(0, top - bottom));
+    },
     draw: (time) => {
-      gl.uniform1f(U.time, time);
-      drawPart(baseTex, { x: 0, y: 0, w: scene.width, h: scene.height, sx: 0, sy: 0 }, scene.width, scene.height, 0, 0, 1, 0);
-      for (const part of scene.parts) {
-        const sheet = scene.atlases[part.sheet];
-        const kind = part.type === "mover" && part.kind ? KIND[part.kind] : 0;
-        drawPart(sheetTex[part.sheet], part, sheet.width, sheet.height, kind, part.amp ?? 0, part.period ?? 1, part.phase ?? 0);
-      }
+      // (The base isn't opaque everywhere: drawn twice in the same frame, it
+      // would show through itself.)
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(uTime, time);
+      gl.drawArrays(gl.TRIANGLES, 0, corners.length / PER_CORNER);
     },
     dispose: free,
   };
@@ -249,7 +293,8 @@ function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLIma
 
 type Props = {
   // The scene folder, ending in "/". The box's size (and so the picture's
-  // aspect) is the caller's.
+  // aspect) is the caller's. Its parent must hide what sticks out of it
+  // (overflow: hidden): the motion is only drawn inside the parent.
   scene: string;
   active: boolean;
   // Called once the still picture has loaded (or failed), so the caller can
@@ -359,15 +404,31 @@ export default function MovingPicture({ scene: folder, active, onStillLoad, fall
   const moving = ready && active && onScreen;
   React.useEffect(() => {
     const current = rendererRef.current;
-    if (!moving || !current) return;
+    const root = rootRef.current;
+    if (!moving || !current || !root?.parentElement) return;
+    const slide = root.parentElement;
     const { renderer, scene: s } = current;
     let frame = 0;
+    let time = 0;
     const tick = (now: number) => {
-      renderer.draw(((now / 1000) * s.speed) % s.loop);
+      time = ((now / 1000) * s.speed) % s.loop;
+      renderer.draw(time);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    // Only what the slide shows of the picture is drawn. (Called once now, then
+    // when either changes size, before the browser paints: drawn again there,
+    // so what has just come into view isn't black for a frame.)
+    const observer = new ResizeObserver(() => {
+      renderer.crop(root.getBoundingClientRect(), slide.getBoundingClientRect());
+      renderer.draw(time);
+    });
+    observer.observe(root);
+    observer.observe(slide);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [moving]);
 
   return (
