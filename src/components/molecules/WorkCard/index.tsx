@@ -15,6 +15,7 @@ import Markdown from "components/molecules/Markdown";
 import useMarkdown from "hooks/useMarkdown";
 import { Localized, useLanguage } from "i18n/LanguageContext";
 import PhotoRows, { GalleryPhotoData, GalleryPhotoSource, usePhotoAlts } from "components/molecules/PhotoRows";
+import ViewerPicture from "components/molecules/ViewerPicture";
 
 const useStyles = makeStyles()((theme) => ({
   root: {
@@ -140,7 +141,7 @@ export default function WorkCard(props: WorkCardProps) {
         scroll="body"
         maxWidth="xl"
       >
-        <CardMedia component="img" src={currentImage?.srcBig} alt={currentImage?.alt} />
+        {currentImage && <ViewerPicture photo={currentImage} />}
         <IconButton
           aria-label={t("common.close")}
           className={classes.closeButton}
