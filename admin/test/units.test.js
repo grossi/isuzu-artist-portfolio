@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertPrivateHost, loadConfig } from "../lib/config.js";
+import { shared } from "../lib/shared.js";
 import { resolveInside } from "../lib/static.js";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -211,4 +212,34 @@ test("a job reports its steps, and a failure as a code", async () => {
   assert.equal(last.status, "failed");
   assert.deepEqual([last.errorCode, last.errorParams], ["push-failed", {}]);
   assert.match(last.error, /^Push failed/);
+});
+
+test("callers of a shared function wait for a run that starts after they asked", async () => {
+  const runs = [];
+  const ask = shared(() => new Promise((resolve, reject) => runs.push({ resolve, reject })));
+  const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+  const first = ask();
+  const others = [ask(), ask(), ask()];
+  assert.equal(runs.length, 1);
+  runs[0].resolve("old");
+  assert.equal(await first, "old");
+  await settled();
+  assert.equal(runs.length, 2, "one run for the three");
+  const late = ask();
+  runs[1].resolve("new");
+  assert.deepEqual(await Promise.all(others), ["new", "new", "new"]);
+
+  // One that fails only fails for who asked for it.
+  await settled();
+  const afterLate = ask();
+  runs[2].reject(new Error("no"));
+  await assert.rejects(late, /no/);
+  await settled();
+  runs[3].resolve("fine");
+  assert.equal(await afterLate, "fine");
+  const again = ask();
+  assert.equal(runs.length, 5, "idle again: starts at once");
+  runs[4].resolve("last");
+  assert.equal(await again, "last");
 });
