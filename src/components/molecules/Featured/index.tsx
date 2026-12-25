@@ -158,7 +158,7 @@ const useStyles = makeStyles()({
     alignItems: "flex-start",
     padding: `10px calc(${SIDE} - 10px) 0`,
   },
-  // A faint flowing-water line drifting just under the wordmark
+  // A faint flowing-water line drifting just under the wordmark (wave)
   water: {
     position: "absolute",
     left: 0,
@@ -174,10 +174,17 @@ const useStyles = makeStyles()({
       width: 4320,
       height: 160,
       maxWidth: "none",
+      // The line is longer than this, for very wide windows
+      overflow: "visible",
     },
   },
+  // On the <svg>, not its path: moving the path makes the browser lay the page
+  // out again in every frame that anything else is drawn in. And in 480 steps,
+  // ten a second: the line is so flat that each moves it by a third of a pixel
+  // at most, while a smooth animation keeps the browser drawing the whole page
+  // 60 times a second (or 120) for as long as it's open.
   wave: {
-    animation: `${flow} 48s linear infinite`,
+    animation: `${flow} 48s steps(480) infinite`,
     "@media (prefers-reduced-motion: reduce)": {
       animation: "none",
     },
@@ -257,8 +264,8 @@ function ClassicCarousel() {
   return (
     <section className={classes.wrap} aria-label={t("hero.label")}>
       <div className={classes.water} aria-hidden="true">
-        <svg viewBox="0 0 4320 160" fill="none" strokeLinecap="round">
-          <path className={classes.wave} d={WAVE_PATH} stroke="#d2d2d2" strokeWidth={1.2} />
+        <svg className={classes.wave} viewBox="0 0 4320 160" fill="none" strokeLinecap="round">
+          <path d={WAVE_PATH} stroke="#d2d2d2" strokeWidth={1.2} />
         </svg>
       </div>
       <div
@@ -373,8 +380,8 @@ function Showcase() {
   return (
     <section className={classes.wrap} aria-label={t("hero.label")}>
       <div className={classes.water} aria-hidden="true">
-        <svg viewBox="0 0 4320 160" fill="none" strokeLinecap="round">
-          <path className={classes.wave} d={WAVE_PATH} stroke="#d2d2d2" strokeWidth={1.2} />
+        <svg className={classes.wave} viewBox="0 0 4320 160" fill="none" strokeLinecap="round">
+          <path d={WAVE_PATH} stroke="#d2d2d2" strokeWidth={1.2} />
         </svg>
       </div>
       <div
