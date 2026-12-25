@@ -3,6 +3,7 @@ const sharp = require('sharp');
 const { readOrder, listImages, orderGallery, orderCarousel, splitName, focusOf } = require('./imageOrder');
 const sidebar = require('./sidebar');
 const { assertNoSymlinks } = require('./symlinks');
+const { writeImages } = require('./imageCache');
 
 async function sizeOf(imagePath) {
   const { width, height } = await sharp(imagePath).metadata();
@@ -27,20 +28,20 @@ const SIDEBAR_WIDTH = 800;
 // twice that, enough for high-density screens.
 const EDITION_BOX = { width: 120, height: 168 };
 
+// A job for writeImages(), see imageCache.js: a change to any of these settings
+// encodes the pictures that use it again.
 function rescale({ imagePath, width, height, destinationPath, quality, crop }) {
-  const image = crop ? sharp(imagePath).extract(crop) : sharp(imagePath);
-  return image.resize({ width, height, fit: 'inside', withoutEnlargement: true }).webp({effort: 6, quality}).toFile(`${destinationPath}.webp`);
+  return {
+    source: imagePath,
+    destination: `${destinationPath}.webp`,
+    crop,
+    resize: { width, height, fit: 'inside', withoutEnlargement: true },
+    webp: { effort: 6, quality },
+  };
 }
 
 function rescaleLarge({ imagePath, destinationPath }) {
   return rescale({ imagePath, width: LARGE_WIDTH, destinationPath, quality: LARGE_QUALITY });
-}
-
-// Derivative folders are rebuilt from scratch on every run, so files left over
-// from renamed or deleted sources don't keep shipping (the folders are gitignored).
-function freshDir(dir) {
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
 }
 
 function bannerStrip({ h, w }) {
@@ -65,10 +66,8 @@ async function main() {
 
   const galleryNormalizedPath = require("path").join(__dirname, "../../public/gallery");
 
-  freshDir('public/gallery/small');
-  freshDir('public/gallery/large');
-
   const rescaleJobs = [];
+  const outputDirs = ['public/gallery/small', 'public/gallery/large'];
 
   const galleryFiles = orderGallery(listImages(galleryNormalizedPath), order.gallery);
   const galleryPictures = await Promise.all(galleryFiles.map(async (file) => {
@@ -102,7 +101,7 @@ async function main() {
 
   const carouselNormalizedPath = require("path").join(__dirname, "../../public/carousel");
 
-  freshDir('public/carousel/large');
+  outputDirs.push('public/carousel/large');
 
   // Slides taken from the gallery reuse its large/ derivatives.
   const carouselPictures = orderCarousel(listImages(carouselNormalizedPath), galleryFiles, order.carousel).map((ref) => {
@@ -132,8 +131,7 @@ async function main() {
 
   const sidebarContent = sidebar.readContent(require("path").join(__dirname, "../.."));
 
-  freshDir('public/sidebar/large');
-  freshDir('public/sidebar/small');
+  outputDirs.push('public/sidebar/large', 'public/sidebar/small');
 
   // A previous edition's cover: public/sidebar/ files get a small webp (one
   // per file, even if two editions share it), others ship as they are.
@@ -199,8 +197,7 @@ async function main() {
       let about;
       let banner;
       if(fileStats.isDirectory()) {
-        freshDir(`${filePath}/small`);
-        freshDir(`${filePath}/large`);
+        outputDirs.push(`${filePath}/small`, `${filePath}/large`);
         let workList = (await Promise.all(fs.readdirSync(filePath).map(async (file, k) => {
           const extension = file.split('.')[1];
           const name = file.split('.')[0];
@@ -278,7 +275,7 @@ async function main() {
 
   fs.writeFileSync('./src/work-gallery.json', JSON.stringify(workGalleryDirectories, null, 2), 'utf-8'); 
 
-  await Promise.all(rescaleJobs);
+  await writeImages(rescaleJobs, outputDirs);
 }
 
 main().catch((error) => {

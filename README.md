@@ -37,6 +37,10 @@ These are normally edited with the admin console, see [`admin/README.md`](admin/
 
 `public/work-gallery` -> Work page, each folder representing a work card with `about.ja.md` / `about.en.md` as the Japanese / English description, `banner.png` as the card banner and the rest as the work card gallery.
 
+It also makes the WebP versions the site shows. Encoded pictures are kept in `node_modules/.cache/isuzu-images`
+(`src/utils/imageCache.js`), so only new or changed ones are encoded again; the last line it prints says how many.
+Deleting that folder is safe: the next run encodes everything.
+
 
 ### `yarn start`
 
