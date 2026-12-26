@@ -59,6 +59,11 @@ always on `main`. It never touches another checkout.
 
 Content commits go straight to `main` on GitHub, by design: no PR.
 
+In the preview, the browser keeps the files it has loaded and asks whether they changed (an
+`ETag` made from the content), so a second look, also after a rebuild, downloads only what is
+different. In Firefox, Back can still show the old version of a picture that was replaced
+under the same name; a reload shows the new one.
+
 A rebase conflict aborts the rebase and stops: nothing is pushed or deployed and the saved
 commits are unchanged. It only happens if a commit on `main` changed the same content files.
 To recover, in the workspace: `git rebase origin/main`, resolve, `yarn build-images`,
