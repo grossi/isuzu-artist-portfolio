@@ -2,8 +2,10 @@ import { createTheme, ThemeOptions } from "@mui/material/styles";
 
 // The isuZu wordmark and the italic section headings (Works, Profile, Books).
 export const displayFont = "'Bodoni Moda', 'Didot', 'Bodoni 72', Georgia, serif";
+// "Rest" is the same font whole, in slices the browser only loads for a character
+// the page's own small files don't have (see scripts/homeFonts.mts).
 export const bodyFont =
-  "'Zen Kaku Gothic New', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif";
+  "'Zen Kaku Gothic New', 'Zen Kaku Gothic New Rest', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif";
 
 // Material-UI v4 defaults the site was designed with, which MUI v5+ changed.
 const options: ThemeOptions = {

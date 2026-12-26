@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "./lib/config.js";
 import { HttpError, describeError, wrapError } from "./lib/errors.js";
 import { Jobs, summary } from "./lib/jobs.js";
+import { shared } from "./lib/shared.js";
 import { contentType, sendFile, serveStatic } from "./lib/static.js";
 import { thumbnail } from "./lib/thumbs.js";
 import { receiveUploads, removeTemp } from "./lib/uploads.js";
-import { CAROUSEL_DIR, DEFAULT_FOCUS_Y, FOCUS_CHOICES, GALLERY_DIR, Workspace, commitMessage, git, isImageFile } from "./lib/workspace.js";
+import { CAROUSEL_DIR, DEFAULT_FOCUS_Y, FOCUS_CHOICES, GALLERY_DIR, Workspace, commitMessage, isImageFile } from "./lib/workspace.js";
 import { matchLang, translate } from "./public/i18n/translate.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -69,14 +70,15 @@ function markdownModule() {
 // the site's rules it loaded at startup (src/utils/).
 const adminPath = path.relative(config.workspace, here);
 const runsFromWorkspace = !adminPath.startsWith("..") && !path.isAbsolute(adminPath);
-const codeVersion = () =>
-  git(config.workspace, ["rev-parse", `HEAD:${adminPath}`, "HEAD:src/utils/imageOrder.js", "HEAD:src/utils/sidebar.js"])
+const codeVersion = (head) =>
+  workspace.gitOnce(["rev-parse", `${head}:${adminPath}`, `${head}:src/utils/imageOrder.js`, `${head}:src/utils/sidebar.js`])
     .then((out) => out.trim(), () => null);
-const startedCodeVersion = runsFromWorkspace ? await codeVersion() : null;
+const startedHead = runsFromWorkspace ? await workspace.heads().then(({ head }) => head, () => null) : null;
+const startedCodeVersion = startedHead && (await codeVersion(startedHead));
 // The admin's dependencies: when they change, a restart needs a yarn install first.
-const depsVersion = () =>
-  git(config.workspace, ["rev-parse", `HEAD:${adminPath}/package.json`, `HEAD:${adminPath}/yarn.lock`]).then((out) => out.trim(), () => null);
-const startedDepsVersion = runsFromWorkspace ? await depsVersion() : null;
+const depsVersion = (head) =>
+  workspace.gitOnce(["rev-parse", `${head}:${adminPath}/package.json`, `${head}:${adminPath}/yarn.lock`]).then((out) => out.trim(), () => null);
+const startedDepsVersion = startedHead && (await depsVersion(startedHead));
 if (config.allowedUsers.size && config.host !== "127.0.0.1" && config.host !== "::1" && config.host !== "localhost") {
   console.warn("ADMIN_ALLOWED_USERS only means something behind tailscale serve: on a tailnet address any peer can send Tailscale-User-Login");
 }
@@ -95,9 +97,10 @@ async function state() {
   };
   try {
     await workspace.check({ duringJob: Boolean(jobs.busy()) });
-    const [draft, history] = await Promise.all([workspace.draft(), workspace.history()]);
-    const restartNeeded = Boolean(startedCodeVersion) && (await codeVersion()) !== startedCodeVersion;
-    const depsChanged = Boolean(startedDepsVersion) && (await depsVersion()) !== startedDepsVersion;
+    const heads = await workspace.heads();
+    const [draft, history] = await Promise.all([workspace.draft(heads), workspace.history(heads)]);
+    const restartNeeded = Boolean(startedCodeVersion) && (await codeVersion(heads.head)) !== startedCodeVersion;
+    const depsChanged = Boolean(startedDepsVersion) && (await depsVersion(heads.head)) !== startedDepsVersion;
     // The content and its version read together, after the awaits: an edit
     // made meanwhile is in both or in neither (a browser compares them).
     const now = workspace.current();
@@ -124,6 +127,9 @@ async function state() {
     return { ...base, error: message, errorCode: code, errorParams: params };
   }
 }
+
+// Every open tab asks after every event, at the same moment.
+const sharedState = shared(state);
 
 function edited() {
   version++;
@@ -262,7 +268,7 @@ async function withUpload(req, kind, limits, apply) {
 // ---- Routes ------------------------------------------------------------
 
 const routes = {
-  "GET /api/state": async (req, res) => json(res, 200, await state()),
+  "GET /api/state": async (req, res) => json(res, 200, await sharedState()),
 
   "GET /api/events": (req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });

@@ -271,6 +271,9 @@ cd admin && yarn install --frozen-lockfile
 yarn test   # unit tests, plus git flows against temporary repos with a bare "GitHub" origin
 ```
 
+The test of the site's fonts (`test/fonts.test.js`) also needs the site's own packages, from
+`yarn install` in the folder above, and Node 22.18 or newer. It is skipped without them.
+
 To try it end to end without touching GitHub or S3, use a throwaway workspace whose origin is a
 local bare repo, and a stub deploy:
 

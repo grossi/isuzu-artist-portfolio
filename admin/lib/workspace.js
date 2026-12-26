@@ -66,6 +66,7 @@ export class Workspace {
     this.rebaseMarker = path.join(config.stateDir, "rebasing");
     this.fetching = null; // the fetch of main running, if any
     this.lastFetch = { at: null, error: null };
+    this.known = new Map(); // see gitOnce()
   }
 
   file(...parts) {
@@ -73,6 +74,30 @@ export class Workspace {
   }
 
   // ---- Reading -----------------------------------------------------------
+
+  // For a git command whose answer can't change, because it names commits by
+  // their hash: run once, then answered from memory. Every refresh of every
+  // open tab asks the same dozen questions, and starting git costs more than
+  // the answer does. A failure isn't kept.
+  async gitOnce(args) {
+    const key = args.join("\0");
+    let out = this.known.get(key);
+    if (out === undefined) {
+      out = await git(this.root, args);
+      if (this.known.size >= 50) this.known.delete(this.known.keys().next().value); // the oldest
+      this.known.set(key, out);
+    }
+    return out;
+  }
+
+  // The hashes of the workspace's commit and of main as last fetched (null
+  // before the first fetch).
+  async heads() {
+    const { remote, branch } = this.config;
+    const out = await git(this.root, ["rev-parse", "HEAD", "--revs-only", `refs/remotes/${remote}/${branch}`]);
+    const [head, upstream = null] = out.trim().split("\n");
+    return { head, upstream };
+  }
 
   // duringJob: a running deploy may be in the middle of its own rebase.
   // allowRebase: Discard, which aborts one.
@@ -110,7 +135,7 @@ export class Workspace {
 
   async rebaseInProgress() {
     for (const name of ["rebase-merge", "rebase-apply"]) {
-      const dir = (await git(this.root, ["rev-parse", "--git-path", name])).trim();
+      const dir = (await this.gitOnce(["rev-parse", "--git-path", name])).trim(); // where it would be: always the same
       if (fs.existsSync(path.resolve(this.root, dir))) return true;
     }
     return false;
@@ -130,19 +155,20 @@ export class Workspace {
     return { order, gallery, carouselFiles, carousel, carouselFocus: focusMap(order, carousel) };
   }
 
-  // The same, as committed in HEAD.
-  async committed() {
+  // The same, as committed in HEAD (head: its hash).
+  async committed(head) {
+    head ??= (await this.heads()).head;
     const images = async (dir) =>
-      (await git(this.root, ["ls-tree", "-z", "HEAD", "--", `${dir}/`]))
+      (await this.gitOnce(["ls-tree", "-z", head, "--", `${dir}/`]))
         .split("\0")
         .filter(Boolean)
         .map((entry) => entry.split("\t"))
         .filter(([meta, file]) => meta.split(" ")[1] === "blob" && isImageFile(path.basename(file)))
         .map(([, file]) => path.basename(file))
         .sort();
-    const order = await git(this.root, ["show", `HEAD:${ORDER_FILE}`]).then(parseOrder, () => ({}));
+    const order = await this.gitOnce(["show", `${head}:${ORDER_FILE}`]).then(parseOrder, () => ({}));
     const gallery = orderGallery(await images(GALLERY_DIR), order.gallery);
-    const sidebar = await git(this.root, ["show", `HEAD:${SIDEBAR_FILE}`])
+    const sidebar = await this.gitOnce(["show", `${head}:${SIDEBAR_FILE}`])
       .then((text) => sidebarRules.validateContent(JSON.parse(text)))
       .catch(() => sidebarRules.validateContent({ entries: [] }));
     const carousel = orderCarousel(await images(CAROUSEL_DIR), gallery, order.carousel);
@@ -163,12 +189,13 @@ export class Workspace {
     return entries;
   }
 
-  async draft() {
-    const [head, status] = await Promise.all([this.committed(), this.status()]);
+  // heads: what heads() said, if the caller has asked already.
+  async draft(heads) {
+    const [saved, status] = await Promise.all([this.committed(heads?.head), this.status()]);
     const now = { ...this.current(), sidebar: this.readSidebar() };
     const isContent = (file) => CONTENT_PATHS.some((p) => file === p || file.startsWith(`${p}/`));
     return {
-      ...describeChanges(head, now),
+      ...describeChanges(saved, now),
       dirty: status.length > 0,
       other: status.filter(({ file }) => !isContent(file)).map(({ code, file }) => `${code} ${file}`),
     };
@@ -182,44 +209,43 @@ export class Workspace {
     }
   }
 
+  // range: between two hashes.
   async commits(range) {
-    const out = await git(this.root, ["log", "--format=%H%x00%s%x00%cI", range, "--"]).catch(() => "");
+    const out = await this.gitOnce(["log", "--format=%H%x00%s%x00%cI", range, "--"]).catch(() => "");
     return out.split("\n").filter(Boolean).map((line) => {
       const [sha, subject, date] = line.split("\0");
       return { sha, subject, date };
     });
   }
 
-  async history() {
+  async history(heads) {
     const { remote, branch } = this.config;
-    const upstream = `${remote}/${branch}`;
-    const head = (await git(this.root, ["rev-parse", "HEAD"])).trim();
-    const hasUpstream = await gitOk(this.root, ["rev-parse", "--verify", "--quiet", `refs/remotes/${upstream}`]);
+    const { head, upstream } = heads ?? (await this.heads());
     let deployed = this.readDeployed();
-    if (deployed && !(await gitOk(this.root, ["merge-base", "--is-ancestor", deployed.sha, "HEAD"]))) {
+    if (deployed && !(await this.gitOnce(["merge-base", "--is-ancestor", deployed.sha, head]).then(() => true, () => false))) {
       deployed = { ...deployed, diverged: true };
     }
-    const base = deployed && !deployed.diverged ? deployed.sha : hasUpstream ? upstream : null;
+    const base = deployed && !deployed.diverged ? deployed.sha : upstream;
     return {
       head,
       deployed,
       // Saved but not live: commits since the last deploy from this admin (or,
       // before the first one, since origin/main).
-      notDeployed: base ? await this.commits(`${base}..HEAD`) : [],
+      notDeployed: base ? await this.commits(`${base}..${head}`) : [],
       // null: since the last deploy.
-      notDeployedBase: deployed && !deployed.diverged ? null : upstream,
-      notPushed: hasUpstream ? (await this.commits(`${upstream}..HEAD`)).length : null,
-      behind: hasUpstream ? await this.behind(upstream) : null,
+      notDeployedBase: deployed && !deployed.diverged ? null : `${remote}/${branch}`,
+      notPushed: upstream ? (await this.commits(`${upstream}..${head}`)).length : null,
+      behind: upstream ? await this.behind(head, upstream) : null,
     };
   }
 
   // What main has and the workspace doesn't, as of the last fetch: how many
   // commits, and one change per line of main's own history (a merged PR by its
   // title, any other commit by its subject).
-  async behind(upstream) {
-    const count = Number((await git(this.root, ["rev-list", "--count", `HEAD..${upstream}`])).trim());
+  async behind(head, upstream) {
+    const count = Number((await this.gitOnce(["rev-list", "--count", `${head}..${upstream}`])).trim());
     if (!count) return { count, changes: [] };
-    const out = await git(this.root, ["log", "--first-parent", "-z", "--format=%H%x1f%s%x1f%b", `HEAD..${upstream}`, "--"]);
+    const out = await this.gitOnce(["log", "--first-parent", "-z", "--format=%H%x1f%s%x1f%b", `${head}..${upstream}`, "--"]);
     const changes = out.split("\0").filter(Boolean).map((record) => {
       const [sha, subject, body = ""] = record.split("\x1f");
       // GitHub's merge commit: the subject names the PR, the body's first line is its title.
