@@ -58,20 +58,6 @@ async function hashContent(fd) {
   }
 }
 
-// The hash of each file sent so far, until its size or mtime changes. A build
-// writes every file again and most come out the same, so the mtime only says
-// when to look again: the content decides what a browser has to download.
-const hashes = new Map(); // file -> { stamp, hash (a promise) }
-function contentHash(fd, file, { size, mtimeMs }) {
-  const stamp = `${size} ${mtimeMs}`;
-  const known = hashes.get(file);
-  if (known?.stamp === stamp) return known.hash;
-  const hash = hashContent(fd);
-  hashes.set(file, { stamp, hash });
-  hash.catch(() => hashes.delete(file));
-  return hash;
-}
-
 const COMPRESSIBLE = /^(text\/|application\/json|image\/svg)/;
 
 // Sends the file, or only a 304 when the browser says it has this content.
@@ -86,7 +72,8 @@ export async function sendFile(res, file, { cache = "no-cache" } = {}) {
     const compressible = COMPRESSIBLE.test(type);
     const gzip = compressible && /\bgzip\b/.test(req.headers["accept-encoding"] || "");
     const stat = fs.fstatSync(fd);
-    const etag = `"${await contentHash(fd, file, stat)}${gzip ? "-gzip" : ""}"`;
+    // A replacement can have the same size and timestamp. Hash the open file each time.
+    const etag = `"${await hashContent(fd)}${gzip ? "-gzip" : ""}"`;
     if (res.destroyed) return; // the browser left while the file was hashed
     const headers = { "Cache-Control": cache, ETag: etag, ...(compressible && { Vary: "Accept-Encoding" }) };
     const known = (req.headers["if-none-match"] || "").split(",").map((tag) => tag.trim().replace(/^W\//, ""));

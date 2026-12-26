@@ -95,10 +95,13 @@ test("a file the browser already has is not sent again", async () => {
 });
 
 test("after a rebuild, only what really changed is sent again", async () => {
+  const file = path.join(root, "gallery/small/two.webp");
+  const { mtime } = fs.statSync(file);
   const one = await request("/gallery/small/one.webp");
   const two = await request("/gallery/small/two.webp");
   const changed = Buffer.alloc(200000, "3"); // the same size: only the content tells
   build({ ...SITE, "gallery/small/two.webp": changed });
+  fs.utimesSync(file, mtime, mtime); // Replacement has the same size and timestamp.
   assert.equal((await again("/gallery/small/one.webp", one)).status, 304);
   const fresh = await again("/gallery/small/two.webp", two);
   assert.equal(fresh.status, 200);
