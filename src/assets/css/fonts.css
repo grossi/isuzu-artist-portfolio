@@ -6,10 +6,10 @@
  * (opsz 6-96), which the browser sets from the font size, so the large
  * wordmark and headings get the display cut, as they did from Google Fonts.
  *
- * Zen Kaku Gothic New (bodyFont) comes from its Fontsource CSS, imported in
- * index.tsx. Licenses: public/fonts/OFL.txt.
- *
- * index.html preloads the normal face: keep its href in sync with the url().
+ * These whole files are the fallback: the letters those texts use come from
+ * two small files in assets/fonts/home.css, imported after this one, and that
+ * is also where Zen Kaku Gothic New (bodyFont) is. The build writes both, see
+ * scripts/homeFonts.mts. Licenses: public/fonts/OFL.txt.
  */
 @font-face {
   font-family: 'Bodoni Moda';
