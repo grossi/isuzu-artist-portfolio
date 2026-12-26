@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import sharp from "sharp";
 import { loadConfig } from "../lib/config.js";
+import { thumbnail } from "../lib/thumbs.js";
 import { Workspace } from "../lib/workspace.js";
 
 // A tiny site repo with a bare "GitHub" origin. install/buildImages are stubbed:
@@ -524,6 +525,19 @@ test("a workspace off main is refused", async () => {
   await assert.rejects(ws.check(), { code: "detached-head" });
 });
 
+test("replacing a picture under the same name changes its thumbnail even with the same size and mtime", async () => {
+  const file = ws.file("public/gallery/a.png");
+  const cache = ws.config.stateDir;
+  fs.utimesSync(file, 1, 1);
+  const first = await thumbnail(file, cache);
+  assert.equal(await thumbnail(file, cache), first);
+  const replacement = await upload("replacement", "blue");
+  assert.equal(fs.statSync(replacement.path).size, fs.statSync(file).size);
+  fs.utimesSync(replacement.path, 1, 1);
+  fs.renameSync(replacement.path, file);
+  assert.notEqual(await thumbnail(file, cache), first);
+});
+
 test("sidebar: add at the top, edit, reorder, heading, remove", async () => {
   // A committed entry whose image lives directly in public/, like the old covers.
   await png(path.join(ws.root, "public/cover.png"), "red");
@@ -550,6 +564,11 @@ test("sidebar: add at the top, edit, reorder, heading, remove", async () => {
   assert.throws(() => ws.setSidebar({ heading: { ja: "x".repeat(201), en: "" }, order: ["cover", "new-book", "new-book-2"] }), { code: "heading-too-long", params: { max: 200 } });
   ws.setSidebar({ heading: { ja: " 新しい  本 ", en: "" }, order: ["cover", "new-book", "new-book-2"] });
   assert.deepEqual(ws.readSidebar().heading, { ja: "新しい 本", en: "" });
+
+  // A reorder queued after a rejected heading edit must preserve the other tab's heading.
+  ws.setSidebar({ order: ["new-book", "cover", "new-book-2"] });
+  assert.deepEqual(ws.readSidebar().heading, { ja: "新しい 本", en: "" });
+  assert.deepEqual(ws.readSidebar().entries.map((e) => e.id), ["new-book", "cover", "new-book-2"]);
 
   // Removing the committed entry keeps its image (outside public/sidebar/).
   ws.removeSidebarEntry("cover");

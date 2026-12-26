@@ -196,7 +196,7 @@ function renderToast() {
 }
 
 const busy = () => Boolean(state?.busy) || Boolean(state?.error);
-const thumb = (ref) => `/thumb/${ref.split("/").map(encodeURIComponent).join("/")}`;
+const thumb = (ref) => `/thumb/${ref.split("/").map(encodeURIComponent).join("/")}?v=${state.thumbKeys[ref]}`;
 const image = (ref) => `/image/${ref.split("/").map(encodeURIComponent).join("/")}`;
 const short = (sha) => sha.slice(0, 7);
 
@@ -520,16 +520,16 @@ function renderGrid() {
   const added = new Set(draft.added);
   drawGallery(gallery.map((file, i) => ({
     key: file,
-    shows: [lang, i, i === gallery.length - 1, slides.has(`gallery/${file}`), added.has(file)],
+    shows: [lang, i, i === gallery.length - 1, slides.has(`gallery/${file}`), added.has(file), state.thumbKeys[`gallery/${file}`]],
     build: () => galleryTile(file, i),
   })));
   drawCarousel(carousel.map((ref, i) => ({
     key: ref,
-    shows: [lang, busy(), i, i === carousel.length - 1, carouselFocus?.[ref] ?? focusDefault, focusChoices],
+    shows: [lang, busy(), i, i === carousel.length - 1, carouselFocus?.[ref] ?? focusDefault, focusChoices, state.thumbKeys[ref]],
     build: () => slideTile(ref, i),
   })));
   $("carousel-empty").hidden = state.carousel.length > 0;
-  drawExtras(state.carouselFiles.map((file) => ({ key: file, shows: [lang, slides.has(`carousel/${file}`)], build: () => extraTile(file) })));
+  drawExtras(state.carouselFiles.map((file) => ({ key: file, shows: [lang, slides.has(`carousel/${file}`), state.thumbKeys[`carousel/${file}`]], build: () => extraTile(file) })));
   // Keep keyboard focus on the control that was used (or its neighbour), and
   // on the one that had it across a later re-render (the refresh after an edit).
   const key = pendingFocus ?? heldKey;
@@ -545,12 +545,12 @@ function renderGrid() {
 const LANGS = ["ja", "en"];
 const otherLang = (code) => (code === "ja" ? "en" : "ja");
 
-async function saveSidebar(heading, order, focus, version) {
+async function saveSidebar(changes, focus, version) {
   pendingFocus = focus;
   const byId = new Map(state.sidebar.entries.map((entry) => [entry.id, entry]));
-  state.sidebar = { heading, entries: order.map((id) => byId.get(id)) };
+  state.sidebar = { heading: changes.heading ?? state.sidebar.heading, entries: changes.order.map((id) => byId.get(id)) };
   render();
-  await act(edit("PUT", "/api/sidebar", { heading, order }, version));
+  await act(edit("PUT", "/api/sidebar", changes, version));
 }
 
 const sidebarOrder = () => state.sidebar.entries.map((entry) => entry.id);
@@ -578,10 +578,10 @@ function description(entry, code) {
 
 function entryCard(entry, index) {
   const last = state.sidebar.entries.length - 1;
-  const moveTo = (to, key) => () => saveSidebar(state.sidebar.heading, move(sidebarOrder(), entry.id, to), `entry:${entry.id}:${key}`);
+  const moveTo = (to, key) => () => saveSidebar({ order: move(sidebarOrder(), entry.id, to) }, `entry:${entry.id}:${key}`);
   return el("div", { class: "entry", "data-id": entry.id },
     el("div", { class: "entry-handle", title: t("entry.dragToReorder") },
-      el("img", { class: "entry-thumb", src: `/thumb/sidebar/${entry.id}?v=${encodeURIComponent(entry.image)}`, alt: "", draggable: "false" })),
+      el("img", { class: "entry-thumb", src: `/thumb/sidebar/${entry.id}?v=${entry.thumbKey}`, alt: "", draggable: "false" })),
     el("div", { class: "entry-body" },
       el("div", { class: "entry-meta" },
         el("span", { class: "index" }, `${index + 1}`),
@@ -735,7 +735,7 @@ function openEntry(entry = null, move = null) {
   $("entry-ja").value = entry?.description.ja ?? "";
   $("entry-en").value = entry?.description.en ?? "";
   showEntryError(null);
-  showDialogImage("entry", entry ? `/thumb/sidebar/${entry.id}?v=${encodeURIComponent(entry.image)}` : null);
+  showDialogImage("entry", entry ? `/thumb/sidebar/${entry.id}?v=${entry.thumbKey}` : null);
   updateEntryPreview();
   showModal($("entry-dialog"));
 }
@@ -893,7 +893,7 @@ for (const code of LANGS) $(`entry-${code}`).placeholder = DESCRIPTION_EXAMPLE[c
 let headingVersion;
 for (const code of LANGS) {
   $(`heading-${code}`).addEventListener("focus", () => (headingVersion = edits.then(() => state.version)));
-  $(`heading-${code}`).addEventListener("change", () => saveSidebar(headingInputs(), sidebarOrder(), undefined, headingVersion));
+  $(`heading-${code}`).addEventListener("change", () => saveSidebar({ heading: headingInputs(), order: sidebarOrder() }, undefined, headingVersion));
 }
 
 // ---- Previous editions -----------------------------------------------------
@@ -902,7 +902,7 @@ for (const code of LANGS) {
 // src/i18n/), shown in the dialog's preview.
 const SITE_EDITION_LABEL = { ja: "過去バージョン（{edition}）", en: "Previous edition ({edition})" };
 
-const editionThumb = (entry, edition) => `/thumb/edition/${entry.id}/${edition.id}?v=${encodeURIComponent(edition.image)}`;
+const editionThumb = (entry, edition) => `/thumb/edition/${entry.id}/${edition.id}?v=${edition.thumbKey}`;
 
 // A { ja, en } text in one language, the other one when it is empty (the
 // site's rule). borrowed: it came from the other language.
@@ -1408,7 +1408,7 @@ window.addEventListener("DOMContentLoaded", () => {
   sortable($("gallery"), (gallery) => saveOrder(gallery, state.carousel));
   sortable($("carousel"), (carousel) => saveOrder(state.gallery, carousel));
   // Entries are mostly text and links: drag them by the image.
-  sortable($("entries"), (order) => saveSidebar(state.sidebar.heading, order), { handle: ".entry-handle" });
+  sortable($("entries"), (order) => saveSidebar({ order }), { handle: ".entry-handle" });
   refresh();
   events();
   // Each page load asks for a fresh look at main.
