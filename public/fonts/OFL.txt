@@ -1,9 +1,12 @@
 Web fonts served by isuzu.work
 
-The font files under /assets/ (*.woff2) are subsets of these fonts, taken
-unmodified from the Fontsource packages @fontsource/zen-kaku-gothic-new and
+The font files under /assets/ (*.woff2) are subsets of these fonts. They come
+from the Fontsource packages @fontsource/zen-kaku-gothic-new and
 @fontsource-variable/bodoni-moda (https://fontsource.org), which build them
-from Google Fonts (https://github.com/google/fonts).
+from Google Fonts (https://github.com/google/fonts). The files whose names start
+with zen-400, zen-500, zen-700, bodoni-normal or bodoni-italic were reduced
+further when the site was built, to the characters its home page shows; the
+others are unmodified.
 
 Zen Kaku Gothic New
 Copyright 2022 The Zen Project Authors (https://github.com/googlefonts/zen-kakugothic)

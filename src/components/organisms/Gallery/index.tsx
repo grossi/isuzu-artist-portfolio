@@ -2,10 +2,10 @@ import * as React from "react";
 import { makeStyles } from "tss-react/mui";
 import IconButton from '@mui/material/IconButton';
 import CloseIcon from '@mui/icons-material/Close';
-import CardMedia from "@mui/material/CardMedia";
 import Dialog from "@mui/material/Dialog";
 import SectionHeading from "components/molecules/SectionHeading";
 import { GalleryPhotoData, GalleryPhotoSource, usePhotoAlts } from "components/molecules/PhotoRows";
+import ViewerPicture from "components/molecules/ViewerPicture";
 import galleryData from "gallery.json";
 import { useLanguage } from "i18n/LanguageContext";
 
@@ -185,7 +185,7 @@ export default function Gallery({ className }: { className?: string }) {
         scroll="body"
         maxWidth="xl"
       >
-        <CardMedia component="img" src={currentImage?.srcBig} alt={currentImage?.alt} />
+        {currentImage && <ViewerPicture photo={currentImage} />}
         <IconButton aria-label={t("common.close")} className={classes.closeButton} onClick={() => setViewerIsOpen(false)}>
           <CloseIcon />
         </IconButton>
