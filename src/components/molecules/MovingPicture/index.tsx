@@ -172,11 +172,24 @@ const loadImage = (src: string) =>
     img.src = src;
   });
 
+// The base or a sheet, kept as a file: it's only decoded on its way to the GPU.
+type Piece = { src: string; file: Blob };
+
+// (In the background, as a browser loads pictures.)
+const loadPiece = async (src: string): Promise<Piece> => {
+  const response = await fetch(src, { priority: "low" });
+  if (!response.ok) throw new Error(`can't load ${src}`);
+  return { src, file: await response.blob() };
+};
+
 // How far past the slide's edges the picture is still drawn, in canvas pixels
 // (the browser blends neighbouring ones when it scales the canvas).
 const EDGE = 8;
 
 type Renderer = {
+  // Puts a piece (0: the base, then the sheets) on the GPU. False if it can't
+  // be, or if the renderer was disposed of meanwhile.
+  upload: (unit: number, piece: Piece) => Promise<boolean>;
   // Draws only what shows of the picture's box from now on.
   crop: (box: DOMRect, shown: DOMRect) => void;
   draw: (time: number) => void;
@@ -196,10 +209,10 @@ const fits = (gl: WebGLRenderingContext, scene: Scene) => {
   return [scene, ...scene.atlases].every((size) => size.width <= max && size.height <= max);
 };
 
-// Sets up WebGL for a loaded scene, or returns null when it can't (the
-// context is lost, a shader doesn't compile, the GPU refuses a texture).
+// Sets up WebGL for a scene, or returns null when it can't (the context is
+// lost, a shader doesn't compile). Its pictures are uploaded after that.
 // Whatever it made is freed again on failure, and by dispose().
-function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLImageElement[], base: HTMLImageElement): Renderer | null {
+function createRenderer(gl: WebGLRenderingContext, scene: Scene): Renderer | null {
   if (gl.isContextLost() || !fits(gl, scene)) return null;
   const shaders: WebGLShader[] = [];
   const textures: WebGLTexture[] = [];
@@ -244,14 +257,14 @@ function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLIma
   }
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  // (For the <img> of upload(): WebGL takes an ImageBitmap as it is.)
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   // Each picture keeps a texture unit of its own.
-  [base, ...sheets].forEach((img, unit) => {
+  sizes.forEach((_, unit) => {
     const tex = gl.createTexture();
     if (tex) textures.push(tex);
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -266,10 +279,37 @@ function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLIma
   gl.uniform2f(gl.getUniformLocation(program, "uScene"), scene.width, scene.height);
   const uTime = gl.getUniformLocation(program, "uTime");
 
-  // Every piece must have reached the GPU (an out-of-memory phone may refuse).
-  if (gl.getError() !== gl.NO_ERROR) return fail();
+  let live = true;
+  // Whether the last piece reached the GPU (an out-of-memory phone may refuse).
+  const sent = () => live && gl.getError() === gl.NO_ERROR;
+
+  // Decoded off the main thread, which is most of the work; only the copy to
+  // the GPU is left to it. (Whole, not in slices cut from the bitmap: Safari
+  // multiplies the colours of those by the alpha twice.)
+  const uploadBitmap = async (unit: number, file: Blob) => {
+    const picture = await createImageBitmap(file, { premultiplyAlpha: "premultiply" });
+    try {
+      if (!live) return false;
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+      return sent();
+    } finally {
+      picture.close();
+    }
+  };
+
+  // From an <img>, decoded on the way, for a browser that can't do that. (By its
+  // address, cached by now: the site's security policy has no blob: pictures.)
+  const uploadImage = async (unit: number, src: string) => {
+    const img = await loadImage(src);
+    if (!live) return false;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    return sent();
+  };
 
   return {
+    upload: (unit, { src, file }) => uploadBitmap(unit, file).catch(() => uploadImage(unit, src)).catch(() => false),
     crop: (box, shown) => {
       const x = bufferW / box.width, y = bufferH / box.height;
       const left = Math.max(0, Math.floor((shown.left - box.left) * x) - EDGE);
@@ -287,7 +327,11 @@ function createRenderer(gl: WebGLRenderingContext, scene: Scene, sheets: HTMLIma
       gl.uniform1f(uTime, time);
       gl.drawArrays(gl.TRIANGLES, 0, corners.length / PER_CORNER);
     },
-    dispose: free,
+    dispose: () => {
+      if (!live) return;
+      live = false;
+      free();
+    },
   };
 }
 
@@ -340,23 +384,36 @@ export default function MovingPicture({ scene: folder, active, onStillLoad, fall
     const gl = getContext(canvas);
     if (!gl) return;
     let cancelled = false;
-    let loaded: { scene: Scene; base: HTMLImageElement; sheets: HTMLImageElement[] } | null = null;
-    const start = () => {
+    let loaded: { scene: Scene; pieces: Piece[] } | null = null;
+    const start = async () => {
       if (cancelled || !loaded) return;
-      canvas.width = loaded.scene.width;
-      canvas.height = loaded.scene.height;
-      const renderer = createRenderer(gl, loaded.scene, loaded.sheets, loaded.base);
+      const { scene, pieces } = loaded;
+      canvas.width = scene.width;
+      canvas.height = scene.height;
+      const renderer = createRenderer(gl, scene);
       if (!renderer) return;
-      rendererRef.current = { renderer, scene: loaded.scene };
+      rendererRef.current = { renderer, scene };
+      // One after the other: decoded, they take up a lot of memory.
+      for (const [unit, piece] of pieces.entries()) {
+        // First lets the page do something else. (Not requestAnimationFrame: a
+        // background tab gets no frames.)
+        await new Promise((resolve) => setTimeout(resolve));
+        if (!(await renderer.upload(unit, piece))) return renderer.dispose();
+      }
       renderer.draw(0);
       setReady(true);
+    };
+    // Frees the renderer, and stops an upload that's still going.
+    const stop = () => {
+      rendererRef.current?.renderer.dispose();
+      rendererRef.current = null;
+      setReady(false);
     };
     // A lost context (the GPU reset, or the browser reclaimed it) shows the
     // still picture again until it's restored.
     const lost = (event: Event) => {
       event.preventDefault();
-      rendererRef.current = null;
-      setReady(false);
+      stop();
     };
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", start);
@@ -367,9 +424,9 @@ export default function MovingPicture({ scene: folder, active, onStillLoad, fall
         // anyway, and start() checks again once it's restored.)
         if (cancelled || (!gl.isContextLost() && !fits(gl, scene))) return;
         const url = (file: string) => `${folder}${file}${scene.version ? `?v=${encodeURIComponent(scene.version)}` : ""}`;
-        return Promise.all([loadImage(url(scene.base)), ...scene.atlases.map((sheet) => loadImage(url(sheet.file)))]).then(([base, ...sheets]) => {
-          loaded = { scene, base, sheets };
-          start();
+        return Promise.all([scene.base, ...scene.atlases.map((sheet) => sheet.file)].map((file) => loadPiece(url(file)))).then((pieces) => {
+          loaded = { scene, pieces };
+          return start();
         });
       })
       .catch(() => {});
@@ -377,9 +434,7 @@ export default function MovingPicture({ scene: folder, active, onStillLoad, fall
       cancelled = true;
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", start);
-      rendererRef.current?.renderer.dispose();
-      rendererRef.current = null;
-      setReady(false);
+      stop();
       // Hands the context back too: a browser keeps only so many, and each
       // visit to the home page makes a new canvas. (This effect only runs
       // again on a new canvas, but for a dev hot reload, which then shows the
