@@ -377,7 +377,7 @@ export class Workspace {
     fs.renameSync(`${file}.tmp`, file);
   }
 
-  // heading: { ja, en }; order: every entry id, in the new order.
+  // Reordering alone leaves the heading as saved, even after a rejected edit.
   setSidebar({ heading, order }) {
     const content = this.readSidebar();
     const ids = content.entries.map((entry) => entry.id);
@@ -385,7 +385,7 @@ export class Workspace {
       throw new HttpError(409, "sidebar-changed");
     }
     this.writeSidebar({
-      heading: { ja: cleanHeading(heading?.ja), en: cleanHeading(heading?.en) },
+      heading: heading === undefined ? content.heading : { ja: cleanHeading(heading?.ja), en: cleanHeading(heading?.en) },
       entries: order.map((id) => content.entries.find((entry) => entry.id === id)),
     });
   }

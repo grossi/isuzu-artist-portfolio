@@ -6,10 +6,17 @@ import sharp from "sharp";
 const SIZE = 480;
 const inFlight = new Map();
 
-// A small webp of source, cached in cacheDir by path, size and mtime.
+// The disk cache, browser URL and retained tile all need to notice when
+// another upload takes the same name. A missing cover must still be editable.
+export function thumbnailKey(source) {
+  const stat = fs.statSync(source, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return null;
+  return createHash("sha1").update(`${source}\0${stat.ino}\0${stat.size}\0${stat.ctimeNs}\0${stat.mtimeNs}`).digest("hex");
+}
+
 export async function thumbnail(source, cacheDir) {
-  const stat = fs.statSync(source);
-  const key = createHash("sha1").update(`${source}\0${stat.size}\0${stat.mtimeMs}`).digest("hex");
+  const key = thumbnailKey(source);
+  if (!key) throw new Error("Missing thumbnail source");
   const file = path.join(cacheDir, `${key}.webp`);
   if (fs.existsSync(file)) return file;
   if (!inFlight.has(key)) {

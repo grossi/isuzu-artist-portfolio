@@ -7,7 +7,7 @@ import { HttpError, describeError, wrapError } from "./lib/errors.js";
 import { Jobs, summary } from "./lib/jobs.js";
 import { shared } from "./lib/shared.js";
 import { contentType, sendFile, serveStatic } from "./lib/static.js";
-import { thumbnail } from "./lib/thumbs.js";
+import { thumbnail, thumbnailKey } from "./lib/thumbs.js";
 import { receiveUploads, removeTemp } from "./lib/uploads.js";
 import { CAROUSEL_DIR, DEFAULT_FOCUS_Y, FOCUS_CHOICES, GALLERY_DIR, Workspace, commitMessage, isImageFile } from "./lib/workspace.js";
 import { matchLang, translate } from "./public/i18n/translate.js";
@@ -105,11 +105,18 @@ async function state() {
     // made meanwhile is in both or in neither (a browser compares them).
     const now = workspace.current();
     const sidebar = workspace.readSidebar();
+    const thumbKeys = {};
+    for (const file of now.gallery) thumbKeys[`gallery/${file}`] = thumbnailKey(workspace.file(GALLERY_DIR, file));
+    for (const file of now.carouselFiles) thumbKeys[`carousel/${file}`] = thumbnailKey(workspace.file(CAROUSEL_DIR, file));
+    for (const entry of sidebar.entries) {
+      for (const cover of [entry, ...(entry.previousEditions ?? [])]) cover.thumbKey = thumbnailKey(workspace.file("public", cover.image));
+    }
     return {
       ...base,
       version,
       preview: preview && { ...preview, stale: preview.version !== version },
       gallery: now.gallery,
+      thumbKeys,
       carouselFiles: now.carouselFiles,
       carousel: now.carousel,
       carouselFocus: now.carouselFocus,
