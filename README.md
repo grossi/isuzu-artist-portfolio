@@ -62,4 +62,8 @@ Builds the app, then uploads `build/` to S3 with Cache-Control headers and inval
 
 ## Fonts
 
-The home page's fonts are served from the site itself, not from Google Fonts: Zen Kaku Gothic New (body text, weights 400, 500 and 700) and Bodoni Moda (the wordmark and headings). They come from the pinned Fontsource packages and are imported in `src/index.tsx` and `src/assets/css/fonts.css`; Vite puts the `.woff2` files in `build/assets/`. Zen Kaku Gothic New stays split by `unicode-range`, so a page downloads only the slices for its characters. To use another weight or style, import it there as well. `index.html` preloads the wordmark's face. Both fonts are under the SIL Open Font License (`public/fonts/OFL.txt`).
+The home page's fonts are served from the site itself, not from Google Fonts: Zen Kaku Gothic New (body text, weights 400, 500 and 700) and Bodoni Moda (the wordmark and headings). They come from the pinned Fontsource packages. Both are under the SIL Open Font License (`public/fonts/OFL.txt`).
+
+Each `yarn start` and each build (the admin's too) cuts them down to the characters the page shows, read from `src/sidebar.json`, `src/assets/md/about.*.md` and the texts in the code: a Vite plugin, `scripts/homeFonts.mts`, writes a few small files and their CSS to `src/assets/fonts/` (which git ignores). `index.html` preloads the wordmark's.
+
+Characters the build didn't see, as on a page the browser translated, still get the right font, only later: the browser then loads the whole Bodoni Moda file (`src/assets/css/fonts.css`), or the slices of Zen Kaku Gothic New it needs (Fontsource's, as a second font family; the home page loads their CSS last). To use another weight, or other letters in Bodoni Moda, change `scripts/homeFonts.mts`.

@@ -4,13 +4,15 @@
 // - atlas*.webp: every other piece (moving parts, and the still parts drawn
 //   over moving ones, cut to the moving areas), packed on one or two sheets;
 // - still.webp: the picture at rest, shown first and when motion is off;
-// - scene.json: the draw order, with each piece's place on its sheet.
+// - scene.json: the draw order, with each piece's place on its sheet and where
+//   in the picture it can show (cells.mjs).
 // Usage: node pack.mjs <extractOut> <webOut>
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PNG } from "pngjs";
 import sharp from "sharp";
+import { addCells } from "./cells.mjs";
 
 const [src, out] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
@@ -177,5 +179,6 @@ const hash = crypto.createHash("sha256");
 for (const file of ["base.webp", ...atlases.map((a) => a.file)]) hash.update(fs.readFileSync(path.join(out, file)));
 const version = hash.digest("hex").slice(0, 12);
 fs.writeFileSync(path.join(out, "scene.json"), JSON.stringify({ width: W, height: H, loop: 12, speed: 12 / 7, base: "base.webp", still: "still.webp", version, atlases, parts }));
+await addCells(out);
 const size = fs.readdirSync(out).reduce((s, f) => s + fs.statSync(path.join(out, f)).size, 0);
 console.log(`${parts.length} parts on ${atlases.length} sheet(s) (${atlases.map((a) => `${a.width}x${a.height}`).join(", ")}), ${(size / 1e6).toFixed(2)} MB in all`);

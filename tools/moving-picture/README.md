@@ -31,8 +31,18 @@ rest) and `reference.png` (the PSD's own composite) to compare it with.
 - `base.webp`: everything that never moves
 - `atlas*.webp`: the moving pieces, and the still pieces drawn over them, on
   one or two sheets
-- `scene.json`: the draw order, each piece's motion, and `version`, a hash of
-  `base.webp` and the sheets
+- `scene.json`: the draw order, each piece's motion, where in the picture it can
+  show (`cells`), and `version`, a hash of `base.webp` and the sheets
+
+The site draws each piece only inside its `cells`, which leaves out the empty
+parts of its box. `cells.mjs` works them out from the sheets, as the last step
+of `pack.mjs`. After a change to a piece's `amp` in `scene.json`, or to how far
+the shader in `MovingPicture` moves things, run it again (a scene without
+`cells` works too, only slower):
+
+```bash
+node tools/moving-picture/cells.mjs public/animated/<name>
+```
 
 The deploy caches images for a week and `scene.json` not at all, so the site
 loads the base and the sheets with `?v=<version>`: after a new export no

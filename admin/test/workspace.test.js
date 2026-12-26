@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { subscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -345,6 +346,47 @@ function mergePr(number, title, file, text) {
   sh(other, "merge", "--quiet", "--no-ff", "-m", `Merge pull request #${number} from someone/pr-${number}\n\n${title}`, `pr-${number}`);
   sh(other, "push", "--quiet", "origin", "main");
 }
+
+test("what only a commit can change is asked once: a refresh starts three git processes, and still sees every change", async () => {
+  // The two files the real site always has.
+  fs.writeFileSync(ws.file("src/image-order.json"), "{}\n");
+  fs.writeFileSync(ws.file("src/sidebar-content.json"), '{ "entries": [] }\n');
+  sh(ws.root, "add", "src");
+  sh(ws.root, "commit", "--quiet", "-m", "order and sidebar");
+  sh(ws.root, "push", "--quiet", "origin", "main");
+
+  const started = [];
+  subscribe("child_process", ({ process }) => started.push(process));
+  // What GET /api/state asks.
+  const refresh = async () => {
+    started.length = 0;
+    await ws.check();
+    const heads = await ws.heads();
+    const [draft, history] = await Promise.all([ws.draft(heads), ws.history(heads)]);
+    return { draft, history, processes: started.length };
+  };
+  await refresh();
+  assert.equal((await refresh()).processes, 3, "the branch, the two hashes, the status");
+
+  ws.addUploads([await upload("new", "white")]);
+  let now = await refresh();
+  assert.deepEqual([now.draft.added, now.draft.dirty, now.processes], [["new.png"], true, 3]);
+  await ws.save(log, "content: add new.png");
+  now = await refresh();
+  assert.deepEqual([now.draft.added, now.draft.dirty, now.history.notPushed], [[], false, 1]);
+
+  // Something new on main, seen after a fetch.
+  sh(other, "pull", "--quiet", "origin", "main");
+  mergePr(1, "A change", "README.md", "hello\n");
+  await ws.checkMain();
+  now = await refresh();
+  assert.deepEqual([now.history.behind.count, now.history.behind.changes[0].title], [2, "A change"]);
+  assert.equal((await refresh()).processes, 3);
+
+  await ws.deploy(log);
+  now = await refresh();
+  assert.deepEqual([now.history.notPushed, now.history.behind.count, now.history.notDeployed, now.history.deployed.sha], [0, 0, [], now.history.head]);
+});
 
 test("the check of main lists merged PRs by title, other commits by subject", async () => {
   mergePr(33, "Profile (English): one sentence less", "src/about.en.md", "about\n");
