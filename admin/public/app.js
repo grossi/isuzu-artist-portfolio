@@ -1,5 +1,6 @@
 import { lang, onLangChange, rich, setLang, t, translatePage } from "./i18n/index.js";
 import { renderMarkdown } from "./markdown.js";
+import { keptList } from "./tiles.js";
 
 const $ = (id) => document.getElementById(id);
 let state = null;
@@ -426,13 +427,16 @@ function controlButton(label, title, onclick, disabled, key) {
   return el("button", { type: "button", title, "aria-label": title, onclick, disabled, "data-key": key }, label);
 }
 
+// The tiles and the sidebar entries stay on the page while they show the same
+// (see tiles.js), longer than the state they were built from: their buttons
+// read `state` when they are clicked.
 function galleryTile(file, index) {
   const ref = `gallery/${file}`;
   const { gallery, carousel, draft } = state;
   const inCarousel = carousel.includes(ref);
   const isNew = draft.added.includes(file);
   const last = gallery.length - 1;
-  const moveTo = (to, key) => () => saveOrder(move(gallery, file, to), carousel, `${ref}:${key}`);
+  const moveTo = (to, key) => () => saveOrder(move(state.gallery, file, to), state.carousel, `${ref}:${key}`);
   return el("div", { class: `tile${isNew ? " new" : ""}${inCarousel ? " in-carousel" : ""}`, "data-id": file },
     el("img", { class: "thumb", src: thumb(ref), alt: file, loading: "lazy", draggable: "false" }),
     isNew ? el("span", { class: "badge" }, t("tile.new")) : null,
@@ -446,9 +450,8 @@ function galleryTile(file, index) {
 }
 
 function slideTile(ref, index) {
-  const { gallery, carousel } = state;
-  const last = carousel.length - 1;
-  const moveTo = (to, key) => () => saveOrder(gallery, move(carousel, ref, to), `slide:${ref}:${key}`);
+  const last = state.carousel.length - 1;
+  const moveTo = (to, key) => () => saveOrder(state.gallery, move(state.carousel, ref, to), `slide:${ref}:${key}`);
   // A slide just added (shown before the server answers) has the default.
   const focusY = state.carouselFocus?.[ref] ?? state.focusDefault;
   return el("div", { class: "tile", "data-id": ref },
@@ -502,15 +505,31 @@ function extraTile(file) {
     el("div", { class: "controls" }, starButton(ref, file, t(inCarousel ? "tile.inCarousel" : "tile.notInCarousel"))));
 }
 
+const drawGallery = keptList($("gallery"));
+const drawCarousel = keptList($("carousel"));
+const drawExtras = keptList($("extras"));
+const drawEntries = keptList($("entries"));
+
 function renderGrid() {
   if (!state.gallery) return;
   renderSidebar();
   const held = document.activeElement;
   const heldKey = ["gallery", "carousel", "extras"].some((id) => $(id).contains(held)) ? held.getAttribute("data-key") : null;
-  $("gallery").replaceChildren(...state.gallery.map(galleryTile));
-  $("carousel").replaceChildren(...state.carousel.map(slideTile));
+  const { gallery, carousel, carouselFocus, focusDefault, focusChoices, draft } = state;
+  const slides = new Set(carousel);
+  const added = new Set(draft.added);
+  drawGallery(gallery.map((file, i) => ({
+    key: file,
+    shows: [lang, i, i === gallery.length - 1, slides.has(`gallery/${file}`), added.has(file)],
+    build: () => galleryTile(file, i),
+  })));
+  drawCarousel(carousel.map((ref, i) => ({
+    key: ref,
+    shows: [lang, busy(), i, i === carousel.length - 1, carouselFocus?.[ref] ?? focusDefault, focusChoices],
+    build: () => slideTile(ref, i),
+  })));
   $("carousel-empty").hidden = state.carousel.length > 0;
-  $("extras").replaceChildren(...state.carouselFiles.map(extraTile));
+  drawExtras(state.carouselFiles.map((file) => ({ key: file, shows: [lang, slides.has(`carousel/${file}`)], build: () => extraTile(file) })));
   // Keep keyboard focus on the control that was used (or its neighbour), and
   // on the one that had it across a later re-render (the refresh after an edit).
   const key = pendingFocus ?? heldKey;
@@ -558,8 +577,8 @@ function description(entry, code) {
 }
 
 function entryCard(entry, index) {
-  const order = sidebarOrder();
-  const moveTo = (to, key) => () => saveSidebar(state.sidebar.heading, move(order, entry.id, to), `entry:${entry.id}:${key}`);
+  const last = state.sidebar.entries.length - 1;
+  const moveTo = (to, key) => () => saveSidebar(state.sidebar.heading, move(sidebarOrder(), entry.id, to), `entry:${entry.id}:${key}`);
   return el("div", { class: "entry", "data-id": entry.id },
     el("div", { class: "entry-handle", title: t("entry.dragToReorder") },
       el("img", { class: "entry-thumb", src: `/thumb/sidebar/${entry.id}?v=${encodeURIComponent(entry.image)}`, alt: "", draggable: "false" })),
@@ -574,7 +593,7 @@ function entryCard(entry, index) {
     el("div", { class: "entry-controls" },
       controlButton("⤒", t("entry.moveTop", { id: entry.id }), moveTo(0, "top"), index === 0, `entry:${entry.id}:top`),
       controlButton("↑", t("entry.moveUp", { id: entry.id }), moveTo(index - 1, "up"), index === 0, `entry:${entry.id}:up`),
-      controlButton("↓", t("entry.moveDown", { id: entry.id }), moveTo(index + 1, "down"), index === order.length - 1, `entry:${entry.id}:down`),
+      controlButton("↓", t("entry.moveDown", { id: entry.id }), moveTo(index + 1, "down"), index === last, `entry:${entry.id}:down`),
       el("button", { type: "button", "aria-label": t("entry.editNamed", { id: entry.id }), onclick: () => openEntry(entry), disabled: busy() }, t("entry.edit")),
       el("button", { type: "button", class: "danger", "aria-label": t("entry.removeNamed", { id: entry.id }), onclick: () => removeEntry(entry), disabled: busy() }, t("entry.remove"))),
     editionsBlock(entry));
@@ -586,7 +605,7 @@ function renderSidebar() {
     const input = $(`heading-${code}`);
     if (document.activeElement !== input) input.value = heading[code];
   }
-  $("entries").replaceChildren(...entries.map(entryCard));
+  drawEntries(entries.map((entry, i) => ({ key: entry.id, shows: [lang, busy(), i, i === entries.length - 1, entry], build: () => entryCard(entry, i) })));
   $("entries-empty").hidden = entries.length > 0;
 }
 
