@@ -1,6 +1,8 @@
 import * as React from "react";
 import { makeStyles } from "tss-react/mui";
 import IconButton from '@mui/material/IconButton';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloseIcon from '@mui/icons-material/Close';
 import Dialog from "@mui/material/Dialog";
 import SectionHeading from "components/molecules/SectionHeading";
@@ -10,6 +12,38 @@ import galleryData from "gallery.json";
 import { useLanguage } from "i18n/LanguageContext";
 
 const useStyles = makeStyles()((theme) => ({
+  // The viewer's arrows keep their place in the window, whatever the picture's
+  // shape and however far it is scrolled. White on a dark disc with a light ring,
+  // they show on light and dark pictures alike.
+  arrow: {
+    position: "fixed",
+    top: "calc(50% - 24px)",
+    color: "#fff",
+    backgroundColor: "rgba(0, 0, 0, .55)",
+    boxShadow: "0 0 0 1px rgba(255, 255, 255, .45)",
+    // Quick taps are steps, not a double-tap zoom.
+    touchAction: "manipulation",
+    "&:hover": {
+      backgroundColor: "rgba(0, 0, 0, .75)",
+    },
+    "&:focus-visible": {
+      outline: "2px solid #fff",
+      outlineOffset: -5,
+    },
+  },
+  // Clear of the scrollbar a tall picture brings.
+  previous: {
+    left: 24,
+    [theme.breakpoints.down("sm")]: {
+      left: 4,
+    },
+  },
+  next: {
+    right: 24,
+    [theme.breakpoints.down("sm")]: {
+      right: 4,
+    },
+  },
   // The first work is shown large, uncropped, with the next two stacked
   // beside it; the rest follow in a grid of equal 4:5 tiles: three columns.
   //
@@ -121,7 +155,7 @@ const paintings: GalleryPhotoSource[] = galleryData.map((image) => {
 });
 
 export default function Gallery({ className }: { className?: string }) {
-  const { classes } = useStyles();
+  const { classes, cx } = useStyles();
   const [currentIndex, setCurrentIndex] = React.useState(0);
   const [viewerIsOpen, setViewerIsOpen] = React.useState(false);
   const { t } = useLanguage();
@@ -132,6 +166,19 @@ export default function Gallery({ className }: { className?: string }) {
     setCurrentIndex(index);
     setViewerIsOpen(true);
   }, []);
+
+  // The works go round: after the last comes the first, so neither arrow is
+  // ever a dead end (or a disabled button that drops the keyboard focus).
+  const wrap = (index: number) => (index + photos.length) % photos.length;
+  const step = (by: 1 | -1) => setCurrentIndex((index) => wrap(index + by));
+
+  const onViewerKeyDown = (event: React.KeyboardEvent) => {
+    // With a modifier they are the browser's, such as Alt+Left to go back.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    step(event.key === "ArrowLeft" ? -1 : 1);
+  };
 
   // The lead block needs a lead and two works beside it; with fewer, every
   // work is an ordinary tile.
@@ -184,8 +231,36 @@ export default function Gallery({ className }: { className?: string }) {
         onClose={() => setViewerIsOpen(false)}
         scroll="body"
         maxWidth="xl"
+        onKeyDown={onViewerKeyDown}
       >
-        {currentImage && <ViewerPicture photo={currentImage} />}
+        {/* Live, so that a screen reader hears which work a step leads to. */}
+        <div aria-live="polite">
+          {currentImage && (
+            <ViewerPicture
+              photo={currentImage}
+              previous={photos[wrap(currentIndex - 1)]}
+              next={photos[wrap(currentIndex + 1)]}
+            />
+          )}
+        </div>
+        {photos.length > 1 && (
+          <React.Fragment>
+            <IconButton
+              aria-label={t("gallery.previous")}
+              className={cx(classes.arrow, classes.previous)}
+              onClick={() => step(-1)}
+            >
+              <ChevronLeftIcon />
+            </IconButton>
+            <IconButton
+              aria-label={t("gallery.next")}
+              className={cx(classes.arrow, classes.next)}
+              onClick={() => step(1)}
+            >
+              <ChevronRightIcon />
+            </IconButton>
+          </React.Fragment>
+        )}
         <IconButton aria-label={t("common.close")} className={classes.closeButton} onClick={() => setViewerIsOpen(false)}>
           <CloseIcon />
         </IconButton>
