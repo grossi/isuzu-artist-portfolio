@@ -2,15 +2,15 @@ import * as React from "react";
 import CardMedia from "@mui/material/CardMedia";
 import { GalleryPhotoData } from "components/molecules/PhotoRows";
 
-/** Downloads pictures into the cache; an effect's cleanup lets go of them. */
+/** Downloads pictures into the cache. Returns an effect's cleanup. */
 function fetchAhead(sources: (string | undefined)[]) {
-  const images = sources.flatMap((source) => {
-    if (!source) return [];
+  const images = sources.filter((source) => source !== undefined).map((source) => {
     const image = new Image();
     image.src = source;
     return image;
   });
-  // Held until then: the browser may drop an unused image before it is loaded.
+  // Held until the cleanup: the browser may drop an unused image before it is
+  // loaded. Not cancelled there, as one of them is usually the next one shown.
   return () => {
     images.length = 0;
   };
@@ -84,8 +84,8 @@ export default function ViewerPicture({
       // No blank frame while the large picture is decoded.
       decoding="sync"
       // What the large picture takes by itself: its own width, or the
-      // dialog's if that is narrower.
-      style={{ width, maxWidth: "100%", aspectRatio: `${width} / ${height}` }}
+      // dialog's if that is narrower. With the dialog's round corners.
+      style={{ width, maxWidth: "100%", aspectRatio: `${width} / ${height}`, borderRadius: "inherit" }}
     />
   );
 }

@@ -16,7 +16,7 @@ const useStyles = makeStyles()((theme) => ({
   // shape and however far it is scrolled. They stick inside the dialog instead
   // of being fixed over it, so that the wheel, a swipe or Page Down scrolls a
   // tall picture from them, too. So the dialog itself must not clip them, and
-  // the picture takes over its round corners.
+  // the picture has its own round corners.
   viewer: {
     // Nothing moves sideways when a tall picture brings a scrollbar.
     scrollbarGutter: "stable",
@@ -24,22 +24,14 @@ const useStyles = makeStyles()((theme) => ({
   viewerPaper: {
     overflowY: "visible",
   },
-  viewerPicture: {
-    borderRadius: "inherit",
-    overflow: "hidden",
-  },
   // As high as the picture, and up to 24px from the window's sides (8px on
   // phones), more than half a scrollbar. Clicks between the arrows go through.
   arrows: {
     position: "absolute",
-    top: 0,
-    bottom: 0,
-    left: "calc(50% - 50vw + 24px)",
-    width: "calc(100vw - 48px)",
+    inset: "0 calc(50% - 50vw + 24px)",
     pointerEvents: "none",
     [theme.breakpoints.down("sm")]: {
-      left: "calc(50% - 50vw + 8px)",
-      width: "calc(100vw - 16px)",
+      inset: "0 calc(50% - 50vw + 8px)",
     },
   },
   arrowRow: {
@@ -262,15 +254,13 @@ export default function Gallery({ className }: { className?: string }) {
         onKeyDown={onViewerKeyDown}
         classes={{ container: classes.viewer, paper: classes.viewerPaper }}
       >
-        <div className={classes.viewerPicture}>
-          {currentImage && (
-            <ViewerPicture
-              photo={currentImage}
-              previous={photos[wrap(currentIndex - 1)]}
-              next={photos[wrap(currentIndex + 1)]}
-            />
-          )}
-        </div>
+        {currentImage && (
+          <ViewerPicture
+            photo={currentImage}
+            previous={photos[wrap(currentIndex - 1)]}
+            next={photos[wrap(currentIndex + 1)]}
+          />
+        )}
         {/* Tells a screen reader which work a step leads to. */}
         <div aria-live="polite" className={classes.visuallyHidden}>
           {currentImage?.alt}
