@@ -2,6 +2,20 @@ import * as React from "react";
 import CardMedia from "@mui/material/CardMedia";
 import { GalleryPhotoData } from "components/molecules/PhotoRows";
 
+/** Downloads pictures into the cache; an effect's cleanup lets go of them. */
+function fetchAhead(sources: (string | undefined)[]) {
+  const images = sources.flatMap((source) => {
+    if (!source) return [];
+    const image = new Image();
+    image.src = source;
+    return image;
+  });
+  // Held until then: the browser may drop an unused image before it is loaded.
+  return () => {
+    images.length = 0;
+  };
+}
+
 /**
  * The picture in a click-to-enlarge viewer. Its thumbnail is on the page
  * already, so that is shown at once, in a box of the size the large picture
@@ -9,7 +23,7 @@ import { GalleryPhotoData } from "components/molecules/PhotoRows";
  * does, the thumbnail stays.
  *
  * In a viewer that steps from work to work, `previous` and `next` are fetched
- * ahead once this picture is there.
+ * ahead: their thumbnails at once, the large ones when this picture is there.
  */
 export default function ViewerPicture({
   photo,
@@ -39,14 +53,16 @@ export default function ViewerPicture({
     };
   }, [srcBig]);
 
+  // The page only loads the thumbnails near the window, and the work before the
+  // first one is at its very end.
+  React.useEffect(() => fetchAhead([next?.src, previous?.src]), [next, previous]);
+
   // Only when this picture is in, so they never slow it down, and stepping
   // quickly through the works doesn't download them all.
-  React.useEffect(() => {
-    if (!isLoaded) return;
-    for (const neighbour of [next, previous]) {
-      if (neighbour) new Image().src = neighbour.srcBig;
-    }
-  }, [isLoaded, next, previous]);
+  React.useEffect(
+    () => (isLoaded ? fetchAhead([next?.srcBig, previous?.srcBig]) : undefined),
+    [isLoaded, next, previous]
+  );
 
   // The dialog takes the keyboard focus as it opens. If the picture is taller
   // than the window, the browser then scrolls down to its top edge, past the

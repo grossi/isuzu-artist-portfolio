@@ -13,11 +13,44 @@ import { useLanguage } from "i18n/LanguageContext";
 
 const useStyles = makeStyles()((theme) => ({
   // The viewer's arrows keep their place in the window, whatever the picture's
-  // shape and however far it is scrolled. White on a dark disc with a light ring,
-  // they show on light and dark pictures alike.
-  arrow: {
-    position: "fixed",
+  // shape and however far it is scrolled. They stick inside the dialog instead
+  // of being fixed over it, so that the wheel, a swipe or Page Down scrolls a
+  // tall picture from them, too. So the dialog itself must not clip them, and
+  // the picture takes over its round corners.
+  viewer: {
+    // Nothing moves sideways when a tall picture brings a scrollbar.
+    scrollbarGutter: "stable",
+  },
+  viewerPaper: {
+    overflowY: "visible",
+  },
+  viewerPicture: {
+    borderRadius: "inherit",
+    overflow: "hidden",
+  },
+  // As high as the picture, and up to 24px from the window's sides (8px on
+  // phones), more than half a scrollbar. Clicks between the arrows go through.
+  arrows: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: "calc(50% - 50vw + 24px)",
+    width: "calc(100vw - 48px)",
+    pointerEvents: "none",
+    [theme.breakpoints.down("sm")]: {
+      left: "calc(50% - 50vw + 8px)",
+      width: "calc(100vw - 16px)",
+    },
+  },
+  arrowRow: {
+    position: "sticky",
     top: "calc(50% - 24px)",
+    display: "flex",
+    justifyContent: "space-between",
+  },
+  // White on a dark disc with a light ring: seen on light and dark pictures.
+  arrow: {
+    pointerEvents: "auto",
     color: "#fff",
     backgroundColor: "rgba(0, 0, 0, .55)",
     boxShadow: "0 0 0 1px rgba(255, 255, 255, .45)",
@@ -31,18 +64,13 @@ const useStyles = makeStyles()((theme) => ({
       outlineOffset: -5,
     },
   },
-  // Clear of the scrollbar a tall picture brings.
-  previous: {
-    left: 24,
-    [theme.breakpoints.down("sm")]: {
-      left: 4,
-    },
-  },
-  next: {
-    right: 24,
-    [theme.breakpoints.down("sm")]: {
-      right: 4,
-    },
+  visuallyHidden: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
   },
   // The first work is shown large, uncropped, with the next two stacked
   // beside it; the rest follow in a grid of equal 4:5 tiles: three columns.
@@ -155,7 +183,7 @@ const paintings: GalleryPhotoSource[] = galleryData.map((image) => {
 });
 
 export default function Gallery({ className }: { className?: string }) {
-  const { classes, cx } = useStyles();
+  const { classes } = useStyles();
   const [currentIndex, setCurrentIndex] = React.useState(0);
   const [viewerIsOpen, setViewerIsOpen] = React.useState(false);
   const { t } = useLanguage();
@@ -232,9 +260,9 @@ export default function Gallery({ className }: { className?: string }) {
         scroll="body"
         maxWidth="xl"
         onKeyDown={onViewerKeyDown}
+        classes={{ container: classes.viewer, paper: classes.viewerPaper }}
       >
-        {/* Live, so that a screen reader hears which work a step leads to. */}
-        <div aria-live="polite">
+        <div className={classes.viewerPicture}>
           {currentImage && (
             <ViewerPicture
               photo={currentImage}
@@ -243,23 +271,21 @@ export default function Gallery({ className }: { className?: string }) {
             />
           )}
         </div>
+        {/* Tells a screen reader which work a step leads to. */}
+        <div aria-live="polite" className={classes.visuallyHidden}>
+          {currentImage?.alt}
+        </div>
         {photos.length > 1 && (
-          <React.Fragment>
-            <IconButton
-              aria-label={t("gallery.previous")}
-              className={cx(classes.arrow, classes.previous)}
-              onClick={() => step(-1)}
-            >
-              <ChevronLeftIcon />
-            </IconButton>
-            <IconButton
-              aria-label={t("gallery.next")}
-              className={cx(classes.arrow, classes.next)}
-              onClick={() => step(1)}
-            >
-              <ChevronRightIcon />
-            </IconButton>
-          </React.Fragment>
+          <div className={classes.arrows}>
+            <div className={classes.arrowRow}>
+              <IconButton aria-label={t("gallery.previous")} className={classes.arrow} onClick={() => step(-1)}>
+                <ChevronLeftIcon />
+              </IconButton>
+              <IconButton aria-label={t("gallery.next")} className={classes.arrow} onClick={() => step(1)}>
+                <ChevronRightIcon />
+              </IconButton>
+            </div>
+          </div>
         )}
         <IconButton aria-label={t("common.close")} className={classes.closeButton} onClick={() => setViewerIsOpen(false)}>
           <CloseIcon />
