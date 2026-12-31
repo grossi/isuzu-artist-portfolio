@@ -15,6 +15,8 @@ const ja = {
   "workCard.bannerAlt": "{name}のバナー",
   "gallery.label": "イラスト一覧",
   "gallery.photoAlt": "isuZuのイラスト{n}",
+  "gallery.previous": "前の作品",
+  "gallery.next": "次の作品",
   "common.close": "閉じる",
   "footer.copyright": "Copyright © {year} isuZu 無断転載を禁じます。",
 };

@@ -1,6 +1,8 @@
 import * as React from "react";
 import { makeStyles } from "tss-react/mui";
 import IconButton from '@mui/material/IconButton';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CloseIcon from '@mui/icons-material/Close';
 import Dialog from "@mui/material/Dialog";
 import SectionHeading from "components/molecules/SectionHeading";
@@ -10,6 +12,58 @@ import galleryData from "gallery.json";
 import { useLanguage } from "i18n/LanguageContext";
 
 const useStyles = makeStyles()((theme) => ({
+  // The viewer's arrows keep their place in the window, whatever the picture's
+  // shape and however far it is scrolled. They stick inside the dialog instead
+  // of being fixed over it, so that the wheel, a swipe or Page Down scrolls a
+  // tall picture from them, too. So the dialog itself must not clip them, and
+  // the picture has its own round corners.
+  viewer: {
+    // Nothing moves sideways when a tall picture brings a scrollbar.
+    scrollbarGutter: "stable",
+  },
+  viewerPaper: {
+    overflowY: "visible",
+  },
+  // As high as the picture, and up to 24px from the window's sides (8px on
+  // phones), more than half a scrollbar. Clicks between the arrows go through.
+  arrows: {
+    position: "absolute",
+    inset: "0 calc(50% - 50vw + 24px)",
+    pointerEvents: "none",
+    [theme.breakpoints.down("sm")]: {
+      inset: "0 calc(50% - 50vw + 8px)",
+    },
+  },
+  arrowRow: {
+    position: "sticky",
+    top: "calc(50% - 24px)",
+    display: "flex",
+    justifyContent: "space-between",
+  },
+  // White on a dark disc with a light ring: seen on light and dark pictures.
+  arrow: {
+    pointerEvents: "auto",
+    color: "#fff",
+    backgroundColor: "rgba(0, 0, 0, .55)",
+    boxShadow: "0 0 0 1px rgba(255, 255, 255, .45)",
+    // Quick taps are steps, not a double-tap zoom.
+    touchAction: "manipulation",
+    "&:hover": {
+      backgroundColor: "rgba(0, 0, 0, .75)",
+    },
+    "&:focus-visible": {
+      outline: "2px solid #fff",
+      outlineOffset: -5,
+    },
+  },
+  visuallyHidden: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
+  },
   // The first work is shown large, uncropped, with the next two stacked
   // beside it; the rest follow in a grid of equal 4:5 tiles: three columns.
   //
@@ -133,6 +187,19 @@ export default function Gallery({ className }: { className?: string }) {
     setViewerIsOpen(true);
   }, []);
 
+  // The works go round: after the last comes the first, so neither arrow is
+  // ever a dead end (or a disabled button that drops the keyboard focus).
+  const wrap = (index: number) => (index + photos.length) % photos.length;
+  const step = (by: 1 | -1) => setCurrentIndex((index) => wrap(index + by));
+
+  const onViewerKeyDown = (event: React.KeyboardEvent) => {
+    // With a modifier they are the browser's, such as Alt+Left to go back.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    step(event.key === "ArrowLeft" ? -1 : 1);
+  };
+
   // The lead block needs a lead and two works beside it; with fewer, every
   // work is an ordinary tile.
   const featured = photos.length >= 3 ? photos.slice(0, 3) : [];
@@ -184,8 +251,32 @@ export default function Gallery({ className }: { className?: string }) {
         onClose={() => setViewerIsOpen(false)}
         scroll="body"
         maxWidth="xl"
+        onKeyDown={onViewerKeyDown}
+        classes={{ container: classes.viewer, paper: classes.viewerPaper }}
       >
-        {currentImage && <ViewerPicture photo={currentImage} />}
+        {currentImage && (
+          <ViewerPicture
+            photo={currentImage}
+            previous={photos[wrap(currentIndex - 1)]}
+            next={photos[wrap(currentIndex + 1)]}
+          />
+        )}
+        {/* Tells a screen reader which work a step leads to. */}
+        <div aria-live="polite" className={classes.visuallyHidden}>
+          {currentImage?.alt}
+        </div>
+        {photos.length > 1 && (
+          <div className={classes.arrows}>
+            <div className={classes.arrowRow}>
+              <IconButton aria-label={t("gallery.previous")} className={classes.arrow} onClick={() => step(-1)}>
+                <ChevronLeftIcon />
+              </IconButton>
+              <IconButton aria-label={t("gallery.next")} className={classes.arrow} onClick={() => step(1)}>
+                <ChevronRightIcon />
+              </IconButton>
+            </div>
+          </div>
+        )}
         <IconButton aria-label={t("common.close")} className={classes.closeButton} onClick={() => setViewerIsOpen(false)}>
           <CloseIcon />
         </IconButton>
